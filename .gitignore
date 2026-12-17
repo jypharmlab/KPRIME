@@ -1,0 +1,13 @@
+backend/.venv/
+__pycache__/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+
+.env
+backend/data/
+사전문헌/
+
+private/
+share/
+*.log

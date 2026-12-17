@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: 계산·플랫폼 테스트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements-dev.txt
+      - run: python -m pytest -q
+        working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --test tests/meds.test.mjs tests/drs.test.mjs
+        working-directory: frontend
+
+  image:
+    name: 배포 구성으로 띄워 동작 확인
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 시험용 설정 파일 만들기
+        run: |
+          {
+            echo "SITE_ADDRESS=:80"
+            echo "POSTGRES_PASSWORD=ci-only-$(openssl rand -hex 12)"
+            echo "SECRET_KEY=$(openssl rand -hex 32)"
+            echo "DATA_KEY=$(python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+            echo "COOKIE_SECURE=0"
+            echo "PUBLIC_APPLY=1"
+            echo "ALLOW_SIGNUP=1"
+          } > .env
+      - name: 테스트용 가짜 계수 넣기
+        run: mkdir -p private && cp backend/tests/fake_parameters.json private/parameters.json
+      - name: 프록시·서버·DB를 함께 띄우기
+        run: docker compose up -d --build
+      - name: 화면, DB 연결, 로그인 보호 확인
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1/api/health && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1/api/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1/ | grep -q '<div id="root">'
+          curl -fsS http://127.0.0.1/patients/some-id | grep -q '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/patients)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/intake/overview)" = "401"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/admin/stats)" = "401"
+          curl -fsS http://127.0.0.1/api/public/home | grep -q '"regions"'
+      - name: PostgreSQL에서 계정과 가상 자료 저장 확인
+        run: |
+          OUT=$(docker compose exec -T app python -m app.cli create-admin --org "CI" --username ci-admin)
+          echo "$OUT" | grep "임시 비밀번호" | sed 's/.*: //' > /tmp/ci-admin-pw
+          docker compose exec -T app python -m app.cli seed-demo --org "CI" --username ci-admin
+          docker compose exec -T db psql -U platform -d platform -tAc "select count(*) from records" | grep -qx 8
+      - name: 전 과정 시험
+        run: docker compose exec -T -e TEMP_PW="$(cat /tmp/ci-admin-pw)" -e ADMIN=ci-admin app python - < deploy/e2e.py
+      - name: 서버 로그
+        if: always()
+        run: docker compose logs --tail 40 app

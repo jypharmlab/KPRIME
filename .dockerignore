@@ -1,0 +1,15 @@
+.git
+.github
+.env
+**/node_modules
+**/dist
+**/.venv
+**/__pycache__
+**/.pytest_cache
+backend/tests
+backend/data
+사전문헌
+deploy
+*.md
+private
+share

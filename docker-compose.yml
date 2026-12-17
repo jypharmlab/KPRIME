@@ -1,0 +1,66 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: platform
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?.env 파일에 POSTGRES_PASSWORD 를 적으세요}"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform -d platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql+psycopg://platform:${POSTGRES_PASSWORD}@db:5432/platform"
+      SECRET_KEY: "${SECRET_KEY:?.env 파일에 SECRET_KEY 를 적으세요}"
+      DATA_KEY: "${DATA_KEY:?.env 파일에 DATA_KEY 를 적으세요}"
+      SITE_NAME: "${SITE_NAME:-통합약물관리}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-1}"
+      REQUIRE_2FA: "${REQUIRE_2FA:-1}"
+      PUBLIC_SITE: "${PUBLIC_SITE:-1}"
+      ALLOW_SIGNUP: "${ALLOW_SIGNUP:-0}"
+      PUBLIC_APPLY: "${PUBLIC_APPLY:-0}"
+      PARAMS_FILE: "${PARAMS_FILE:-/app/private/parameters.json}"
+    volumes:
+      - ./private:/app/private:ro
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:?.env 파일에 SITE_ADDRESS 를 적으세요}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:
